@@ -1,0 +1,7 @@
+<svg viewBox="0 0 46 42" xmlns="http://www.w3.org/2000/svg">
+  <defs><clipPath id="disc"><circle cx="23" cy="21" r="20.5"/></clipPath></defs>
+  <g fill="#e4442e" clip-path="url(#disc)">
+    <path d="M0 0h46v25c-8-2-9-5-14-6l-4.5-6H19l-4 5L0 25z"/>
+    <path d="M-1 27l14-6 7.5-6.2-4 7.3 7.6-4.3 3.5 3.5-1.6-6 7 7.3 14 4.4v2H-1zM0 31h46v4H0zM0 37h46v6H0z"/>
+  </g>
+</svg>

@@ -1,0 +1,64 @@
+.gk-anatomy {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: 100%;
+  min-height: 310px;
+  height: clamp(360px, 60vh, 500px);
+  padding-block: 8px;
+  isolation: isolate;
+  user-select: none;
+  gap: 5px;
+}
+.gk-anatomy-model {
+  position: relative;
+  width: 100%;
+  max-width: 500px;
+  height: 100%;
+  background: radial-gradient(ellipse 20% 1.8% at 50% 98%, #60534726, transparent);
+}
+.gk-anatomy-model canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: pan-y;
+}
+.gk-anatomy-controls {
+  display: flex;
+  align-items: center;
+  border-radius: 30px;
+  padding: 3px;
+  background: #f0efea;
+}
+.gk-anatomy-controls button {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: #716f67;
+  padding: 5px 16px;
+  border: none;
+  border-radius: 30px;
+  background: transparent;
+  cursor: pointer;
+}
+.gk-anatomy-controls button[aria-pressed='true'] {
+  background: white;
+  color: #21211f;
+  box-shadow: 0 1px 3px #3530251a;
+}
+.gk-anatomy-caption {
+  font-size: 12px;
+  font-weight: 500;
+  color: #74716a;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.gk-anatomy-caption span {
+  color: #c13725;
+  font-weight: 650;
+  margin-right: 6px;
+}

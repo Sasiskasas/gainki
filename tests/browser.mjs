@@ -1,0 +1,241 @@
+import { strict as assert } from 'node:assert'
+import { after, before, test } from 'node:test'
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { chromium } from 'playwright-core'
+import { createServer } from 'vite'
+
+let browser, server
+before(async () => {
+  server = await createServer({
+    server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
+    logLevel: 'error',
+  })
+  await server.listen()
+  const executablePath =
+    process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/usr/bin/google-chrome'].find(existsSync)
+  browser = await chromium.launch({ executablePath })
+})
+after(async () => {
+  await browser?.close()
+  await server?.close()
+})
+
+async function open(t, width = 1280) {
+  const page = await browser.newPage({ viewport: { width, height: 820 } })
+  const errors = []
+  const urls = []
+  page.setDefaultTimeout(7500)
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('request', (req) => urls.push(req.url()))
+  t.after(async () => {
+    await page.close()
+    assert.deepEqual(errors, [])
+  })
+  await page.goto(server.resolvedUrls.local[0])
+  await page.locator('.hero').waitFor()
+  const button = (name, root = page) =>
+    root.getByRole('button', { name, exact: typeof name === 'string' }).first()
+  const click = (name, root) => button(name, root).click()
+  const state = () => page.evaluate(() => JSON.parse(localStorage.getItem('gainki.v1')))
+  return { page, button, click, state, urls }
+}
+
+test('Scoped editing, navigation, active recovery and backup restore', async (t) => {
+  const { page, button, click, state } = await open(t)
+  const editor = page.locator('dialog.gk-custom')
+  const select = (name, value) => editor.locator('#gk-' + name).selectOption(value)
+  const scope = (s) => select('scope', s)
+  const apply = () => click(/^Apply/, editor)
+  const toggle = (name) => editor.getByRole('switch', { name, exact: true }).click()
+  const first = page.locator('.wk-card').first()
+  const weight = first.getByLabel('Weight (kg), set 1', { exact: true })
+  const increment = async (delta) => {
+    const before = Number(await weight.inputValue())
+    await click('Increase Weight (kg), set 1', first)
+    assert.equal(Number(await weight.inputValue()), before + delta)
+  }
+  const reset = async (layer) => {
+    await click('Customize exercise cards', first)
+    await scope(layer)
+    await click('Restore inheritance for Weight increment', editor)
+    await apply()
+  }
+  await click('Start workout')
+  await click('Customize exercise cards', first)
+  for (const [layer, value] of [
+    ['global', 0.5],
+    ['type', 1],
+    ['exercise', 2],
+    ['routine', 5],
+    ['workout', 10],
+  ]) {
+    await scope(layer)
+    await select('increment', String(value))
+    if (layer === 'exercise') await toggle('Effort (RPE)')
+  }
+  assert.equal(await editor.locator('.gk-preview').isVisible(), true)
+  assert.deepEqual((await state()).prefs, {})
+  await apply()
+  await increment(10)
+  await page.reload()
+  await increment(10)
+  await reset('workout')
+  await increment(5)
+  await reset('routine')
+  await increment(2)
+  await click('Customize exercise cards', first)
+  await scope('global')
+  await select('increment', '0.25')
+  await apply()
+  await increment(2)
+  await first.getByLabel('RPE, set 1', { exact: true }).fill('8')
+  await click('Customize exercise cards', first)
+  await toggle('Effort (RPE)')
+  await toggle('Weight')
+  await apply()
+  assert.equal(await weight.count(), 0)
+  assert.equal(
+    await page.locator('.wk-card').nth(1).getByLabel('Weight (kg), set 1', { exact: true }).count(),
+    1,
+  )
+  await page.reload()
+  await first.waitFor()
+  assert.equal((await state()).active.exercises[0].sets[0].rpe, 8)
+  await click('Customize exercise cards', first)
+  await toggle('Weight')
+  await apply()
+  await reset('exercise')
+  await increment(1)
+  await reset('type')
+  await increment(0.25)
+  await click('Complete set 1', first)
+  await click('Pause rest timer')
+  await click('Focus')
+  await page.reload()
+  assert.equal(await button('Focus').getAttribute('aria-pressed'), 'true')
+  assert.ok((await state()).active.rest.paused > 0)
+  await click('More')
+  await click('Customize navigation')
+  await toggle('Workout')
+  await toggle('Progress')
+  await click('Move History up')
+  await apply()
+  await click('Home')
+  await page.reload()
+  await page.locator('.resume').click()
+  await click('Settings')
+  const [backup] = await Promise.all([page.waitForEvent('download'), click('Export backup')])
+  const file = await backup.path()
+  const exported = JSON.parse(await readFile(file, 'utf8'))
+  assert.deepEqual(exported, await state())
+  await click(/^Resume workout/)
+  await click('Finish workout')
+  await click('Customize completion summary')
+  await scope('workout')
+  await click('Compact')
+  await apply()
+  await click('Save workout')
+  await button('Done').waitFor()
+  assert.equal(await page.locator('dialog details').count(), 0)
+  await click('Customize completion summary')
+  await scope('workout')
+  await click('Advanced')
+  await apply()
+  assert.equal(await page.locator('dialog details').count(), 1)
+  await click('Done')
+  const saved = await state()
+  assert.equal(saved.active, null)
+  assert.equal(Object.keys(saved.prefs).filter((x) => x.startsWith('workout:')).length, 0)
+  assert.equal(saved.history[0].exercises[0].sets[0].rpe, 8)
+  await click('Settings')
+  await click('Remove sample workouts')
+  await click('Remove samples')
+  assert.equal((await state()).history.length, 1)
+  await page.locator('input[type=file]').setInputFiles(file)
+  await click('Restore backup', page.locator('dialog'))
+  await page.locator('dialog').waitFor({ state: 'hidden' })
+  assert.deepEqual(await state(), exported)
+  await page.reload()
+  await click(/^Resume workout/)
+  await click('Overview')
+  assert.equal(await weight.inputValue(), String(exported.active.exercises[0].sets[0].weight))
+})
+
+test('Phone layout, routine creation, rest controls and on-demand anatomy', async (t) => {
+  const { page, click, state, urls } = await open(t, 375)
+  const dialog = page.locator('dialog').last()
+  await click('Workout')
+  await click('New routine')
+  await page.locator('.rt-form input').first().fill('Power')
+  await click('Add exercises')
+  await page.getByLabel('Search exercises').fill('chest')
+  await page.locator('.gd-result').nth(1).click()
+  await page.locator('.gd-result').nth(2).click()
+  await click('Add 2 exercises')
+  await page.locator('.rt-expand').first().click()
+  await page.locator('.rt-targets input').first().fill('32.5')
+  assert.ok(await dialog.locator('.modal-content').evaluate((el) => el.scrollWidth === el.clientWidth))
+  await click('Save routine')
+  assert.equal((await state()).routines[3].exercises[0].sets[0].weight, 32.5)
+  await click('Set for today')
+  await click('Start workout')
+  await page.getByRole('spinbutton', { name: 'Weight (kg), set 1' }).first().click()
+  await page.keyboard.type('65.25')
+  assert.equal((await state()).active.exercises[0].sets[0].weight, 65.25)
+  await click('Complete set 1')
+  await click('Focus')
+  await click('Pause rest timer')
+  const paused = (await state()).active.rest.paused
+  await click('+15 s')
+  assert.equal((await state()).active.rest.paused, paused + 15)
+  await click('Resume rest timer')
+  await click('Skip')
+  assert.equal((await state()).active.rest, undefined)
+  await click('Complete set 2')
+  await click('Complete set 3')
+  assert.equal((await state()).active.currentId, (await state()).active.exercises[1].id)
+  await click('Previous exercise')
+  await click('Overview')
+  await click('Add set')
+  await click('Edit set 4')
+  await click('Remove set')
+  await click('Confirm removal')
+  assert.equal((await state()).active.exercises[0].sets.length, 3)
+  await click('Undo set 1')
+  await click('Finish workout')
+  await click('Save workout')
+  assert.equal((await state()).history[0].exercises[0].sets.length, 2)
+  await click('Done')
+  await click('Discover')
+  await click('Equipment')
+  await page.locator('.gd-equipment button').first().click()
+  assert.equal(
+    urls.some((url) => url.includes('Anatomy.tsx') || url.includes('three.js')),
+    false,
+  )
+  await click('3D anatomy')
+  await page.locator('canvas').waitFor()
+  await click('Back')
+  await click('Progress')
+  await click('View 3D')
+  await page.locator('canvas').waitFor()
+  await page.keyboard.press('Escape')
+  await click('More')
+  await click('Routines', dialog)
+  await click('Details')
+  await click('3D coverage')
+  await page.locator('canvas').waitFor()
+  await page.keyboard.press('Escape')
+  await click('Workout')
+  await click('Start empty workout')
+  await click('Add exercise')
+  await page.locator('.gd-result').first().click()
+  await click('Add 1 exercise')
+  await click('Complete set 1')
+  if (await dialog.isVisible()) {
+    await dialog.getByRole('spinbutton', { name: 'Reps, set 1' }).fill('9')
+    await click('Complete set', dialog)
+  }
+  assert.equal((await state()).active.exercises[0].sets[0].done, true)
+})
